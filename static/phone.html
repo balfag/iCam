@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="iCam">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="/icons/192.png">
+<link rel="apple-touch-icon" href="/icons/180.png">
+<title>iCam: камера</title>
+<script>
+  // Ключ доступа есть только в адресе страницы, поэтому манифест подключается отсюда
+  const key = new URLSearchParams(location.search).get("k") || "";
+  if (key) {
+    const link = document.createElement("link");
+    link.rel = "manifest";
+    link.href = `/manifest.webmanifest?k=${encodeURIComponent(key)}`;
+    document.head.append(link);
+  }
+</script>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  /* Safari: высота svh не меняется вместе с адресной строкой, а закреплённых слоёв
+     поверх живого видео нет, иначе строка начинает дёргаться */
+  html { height: 100%; background: #000; overflow: hidden; overscroll-behavior: none; }
+  body {
+    display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    height: 100vh; height: 100svh; margin: 0; overflow: hidden; overscroll-behavior: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: #000; color: #fff; font: 16px/1.4 system-ui, sans-serif;
+  }
+  video { grid-area: 2 / 1; width: 100%; height: 100%; min-height: 0; object-fit: contain; touch-action: none; }
+  video.mirror { transform: scaleX(-1); }
+  #state {
+    grid-area: 1 / 1; justify-self: center; margin: 8px 16px; padding: 8px 14px; border-radius: 10px;
+    background: #1d2024; text-align: center;
+  }
+  #state.live { background: #b3261e; }
+  #bar {
+    grid-area: 3 / 1; display: flex; flex-wrap: wrap; gap: 10px; justify-content: center;
+    padding: 12px; touch-action: manipulation;
+  }
+  @media (orientation: landscape) and (max-height: 560px) {
+    body { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 260px; }
+    video { grid-area: 1 / 1 / 3 / 2; }
+    #state { grid-area: 1 / 2; }
+    #bar { grid-area: 2 / 2; align-content: start; gap: 8px; padding: 0 12px 8px; overflow-y: auto; }
+    #bar button, #bar select { min-height: 44px; padding: 0 12px; font-size: 15px; }
+  }
+  button, select {
+    min-height: 48px; padding: 0 16px; border: 0; border-radius: 12px;
+    background: #33373d; color: #fff; font: inherit; touch-action: manipulation;
+  }
+  button[aria-pressed="true"] { background: #fff; color: #111; }
+  button:disabled { opacity: .45; }
+  #toggle { flex: 1 0 100%; max-width: 420px; background: #2f6fed; font-weight: 600; }
+  #toggle.on { background: #b3261e; }
+  dialog {
+    max-width: 480px; width: calc(100% - 32px); max-height: 85dvh; overflow: auto; padding: 20px;
+    border: 0; border-radius: 16px; background: #1d2024; color: #fff;
+  }
+  dialog::backdrop { background: rgb(0 0 0 / .7); }
+  dialog h2 { margin: 0 0 12px; font-size: 20px; }
+  dialog ol { padding-left: 22px; }
+  dialog li { margin-bottom: 8px; }
+  dialog a { color: #9cc2ff; }
+  dialog button { width: 100%; }
+  :focus-visible { outline: 3px solid #9cc2ff; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline muted></video>
+<div id="state" role="status">Нажмите «Включить камеру»</div>
+<div id="bar">
+  <button id="toggle">Включить камеру</button>
+  <button id="flip">Сменить камеру</button>
+  <button id="torch" aria-pressed="false" hidden>Фонарик</button>
+  <button id="mirror" aria-pressed="false">Зеркало</button>
+  <button id="fill" aria-pressed="false">Без полей</button>
+  <select id="quality" aria-label="Качество">
+    <option value="720">720p</option>
+    <option value="1080">1080p</option>
+    <option value="480">480p</option>
+  </select>
+  <button id="install" hidden>Установить</button>
+</div>
+
+<dialog id="help" aria-labelledby="help-title">
+  <h2 id="help-title">Установить как приложение</h2>
+  <ol id="help-android">
+    <li><a href="/ca.crt">Скачайте сертификат iCam</a> с вашего ПК.</li>
+    <li>В настройках телефона найдите поиском «Сертификат ЦС» и установите скачанный файл.</li>
+    <li>Полностью закройте Chrome и снова отсканируйте QR-код.</li>
+    <li>Нажмите «Установить» ещё раз или выберите это в меню Chrome.</li>
+  </ol>
+  <ol id="help-ios">
+    <li>В Safari нажмите «Поделиться», затем «На экран „Домой“».</li>
+    <li>Чтобы убрать предупреждение о сертификате, <a href="/ca.crt">скачайте сертификат iCam</a>
+      и установите профиль: Настройки → Основные → VPN и управление устройством.</li>
+    <li>Включите доверие: Настройки → Основные → Об этом устройстве → Доверие сертификатам.</li>
+  </ol>
+  <p>Сертификат действует только для адресов локальной сети. Его можно удалить в настройках в любой момент.</p>
+  <form method="dialog"><button>Понятно</button></form>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const BITRATE = { 480: 2_000_000, 720: 5_000_000, 1080: 9_000_000 };
+
+const prefs = { facing: "environment", mirror: false, fill: false, quality: "720" };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem("icam") || "{}")); } catch {}
+
+let on = false;        // пользователь включил трансляцию
+let busy = false;      // идёт переключение камеры
+let stream = null;
+let pc = null;
+let retry = 0;
+let wakeLock = null;
+
+function show(text, live = false) {
+  $("state").textContent = text;
+  $("state").classList.toggle("live", live);
+}
+
+function render() {
+  $("toggle").textContent = on ? "Остановить" : "Включить камеру";
+  $("toggle").classList.toggle("on", on);
+  $("mirror").setAttribute("aria-pressed", prefs.mirror);
+  $("fill").setAttribute("aria-pressed", prefs.fill);
+  $("quality").value = prefs.quality;
+  $("video").classList.toggle("mirror", prefs.mirror);
+  for (const id of ["toggle", "flip", "quality"]) $(id).disabled = busy;
+}
+
+async function post(path, body) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Key": key },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw Object.assign(new Error(await res.text()), { status: res.status });
+  return res.json();
+}
+
+function save() {
+  try { localStorage.setItem("icam", JSON.stringify(prefs)); } catch {}
+  render();
+  return post("/settings", { mirror: prefs.mirror, fill: prefs.fill });
+}
+
+function stopTracks() {
+  stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+  stream = null;
+}
+
+async function openCamera() {
+  // Многие телефоны не отдают вторую камеру, пока занята первая
+  stopTracks();
+  const height = Number(prefs.quality);
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: {
+      facingMode: prefs.facing,
+      width: { ideal: Math.round(height * 16 / 9) },
+      height: { ideal: height },
+      frameRate: { ideal: 30 },
+    },
+  });
+  const track = stream.getVideoTracks()[0];
+  track.contentHint = "motion";
+  track.onended = () => { if (on) restart(); };
+  $("video").srcObject = stream;
+  $("torch").hidden = !track.getCapabilities?.().torch;
+  $("torch").setAttribute("aria-pressed", "false");
+  return track;
+}
+
+async function tune() {
+  const sender = pc?.getSenders()[0];
+  if (!sender) return;
+  const params = sender.getParameters();
+  if (!params.encodings?.length) return;
+  params.encodings[0].maxBitrate = BITRATE[prefs.quality];
+  await sender.setParameters(params).catch(() => {});
+}
+
+// Без подсказки Chrome начинает с ~300 кбит/с, и первые секунды картинка мыльная
+function withStartBitrate(sdp) {
+  for (const [line, pt] of [...sdp.matchAll(/a=rtpmap:(\d+) (?:VP8|H264)\/90000/g)]) {
+    const hint = "x-google-start-bitrate=3000";
+    const fmtp = new RegExp(`(a=fmtp:${pt} [^\\r\\n]*)`);
+    sdp = fmtp.test(sdp) ? sdp.replace(fmtp, `$1;${hint}`) : sdp.replace(line, `${line}\r\na=fmtp:${pt} ${hint}`);
+  }
+  return sdp;
+}
+
+function gathered(conn) {
+  return new Promise((resolve) => {
+    if (conn.iceGatheringState === "complete") return resolve();
+    conn.addEventListener("icegatheringstatechange", () => conn.iceGatheringState === "complete" && resolve());
+    setTimeout(resolve, 1500);
+  });
+}
+
+function closePeer() {
+  clearTimeout(retry);
+  if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; }
+}
+
+function reconnect(text) {
+  closePeer();
+  if (!on) return;
+  show(text);
+  retry = setTimeout(connect, 2000);
+}
+
+async function connect() {
+  closePeer();
+  if (!on || !stream) return;
+  show("Подключение к ПК…");
+  const conn = pc = new RTCPeerConnection();
+  conn.onconnectionstatechange = () => {
+    if (conn !== pc) return;
+    if (conn.connectionState === "connected") show("В эфире", true);
+    if (conn.connectionState === "failed") reconnect("Связь потеряна, переподключаюсь…");
+    if (conn.connectionState === "disconnected") {
+      show("Связь прервалась…");
+      clearTimeout(retry);
+      retry = setTimeout(() => conn === pc && conn.connectionState !== "connected" && connect(), 4000);
+    }
+  };
+  // Если ICE не сойдётся (например, мешает брандмауэр), состояние может долго висеть в connecting
+  const watchdog = setTimeout(() => {
+    if (conn === pc && conn.connectionState !== "connected") {
+      reconnect("ПК не принимает видео. Проверьте брандмауэр Windows.");
+    }
+  }, 15000);
+  try {
+    conn.addTransceiver(stream.getVideoTracks()[0], { direction: "sendonly", streams: [stream] });
+    await conn.setLocalDescription(await conn.createOffer());
+    await gathered(conn);
+    await post("/settings", { mirror: prefs.mirror, fill: prefs.fill });
+    const answer = await post("/offer", { sdp: conn.localDescription.sdp, type: "offer" });
+    if (conn !== pc) return;
+    await conn.setRemoteDescription({ type: answer.type, sdp: withStartBitrate(answer.sdp) });
+    await tune();
+  } catch (err) {
+    clearTimeout(watchdog);
+    if (conn !== pc) return;
+    if (err.status === 403) { stop(); show(err.message); return; }
+    reconnect("Нет связи с ПК, пробую снова…");
+  }
+}
+
+async function keepAwake() {
+  try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+}
+
+function cameraError(err) {
+  return {
+    NotAllowedError: "Нет доступа к камере. Разрешите его в настройках сайта и попробуйте снова.",
+    NotFoundError: "Камера не найдена.",
+    NotReadableError: "Камера занята другим приложением.",
+  }[err.name] || `Камера не открылась: ${err.message}`;
+}
+
+// Выполняет действие с камерой, не давая нажать вторую кнопку посреди переключения
+async function exclusive(action) {
+  if (busy) return;
+  busy = true;
+  render();
+  try {
+    await action();
+  } catch (err) {
+    stop();
+    show(cameraError(err));
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+const start = () => exclusive(async () => {
+  on = true;
+  show("Открываю камеру…");
+  await openCamera();
+  keepAwake();
+  connect();
+});
+
+const restart = () => exclusive(async () => {
+  const track = await openCamera();
+  const sender = pc?.getSenders()[0];
+  if (sender) { await sender.replaceTrack(track); await tune(); }
+  else connect();
+});
+
+function stop() {
+  on = false;
+  closePeer();
+  stopTracks();
+  $("video").srcObject = null;
+  $("torch").hidden = true;
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+  show("Камера выключена");
+  render();
+}
+
+$("toggle").onclick = () => (on ? stop() : start());
+$("flip").onclick = () => {
+  prefs.facing = prefs.facing === "user" ? "environment" : "user";
+  save().catch(() => {});
+  if (on) restart();
+};
+$("quality").onchange = (e) => {
+  prefs.quality = e.target.value;
+  save().catch(() => {});
+  if (on) restart();
+};
+for (const id of ["mirror", "fill"]) {
+  $(id).onclick = () => { prefs[id] = !prefs[id]; save().catch(() => {}); };
+}
+$("torch").onclick = async () => {
+  const next = $("torch").getAttribute("aria-pressed") !== "true";
+  try {
+    await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: next }] });
+    $("torch").setAttribute("aria-pressed", next);
+  } catch {}
+};
+
+// После блокировки экрана камера и соединение могли умереть
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !on) return;
+  keepAwake();
+  if (stream?.getVideoTracks()[0]?.readyState !== "live") restart();
+  else if (pc?.connectionState !== "connected") connect();
+});
+
+// ---------- установка как приложение ----------
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let installPrompt = null;
+
+$("install").hidden = standalone;
+$(ios ? "help-android" : "help-ios").hidden = true;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; });
+addEventListener("appinstalled", () => { $("install").hidden = true; });
+$("install").onclick = () => {
+  if (!installPrompt) { $("help").showModal(); return; }
+  installPrompt.prompt();
+  installPrompt = null;
+};
+// Удаляем service worker, оставшийся от прежней версии
+navigator.serviceWorker?.getRegistrations()
+  .then((regs) => regs.forEach((reg) => reg.unregister()))
+  .catch(() => {});
+
+render();
+if (!key) {
+  show("Отсканируйте QR-код с экрана ПК: в адресе нет ключа.");
+  $("bar").hidden = true;
+} else if (!navigator.mediaDevices?.getUserMedia) {
+  show("Браузер не даёт доступ к камере. Откройте страницу в Chrome или Safari.");
+  $("bar").hidden = true;
+}
+</script>
+</body>
+</html>

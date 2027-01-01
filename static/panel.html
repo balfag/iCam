@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iCam: панель</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5d9e0, #353a42); --muted: light-dark(#59616d, #a3abb7); }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0 auto; max-width: 1100px; padding: 32px 24px; font: 16px/1.5 system-ui, sans-serif;
+    background: light-dark(#f6f7f9, #15181c); color: light-dark(#171a1f, #eceff3);
+  }
+  h1 { margin: 0 0 24px; font-size: 24px; }
+  h2 { margin: 0 0 8px; font-size: 18px; }
+  main { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 32px; align-items: start; }
+  #qr { display: block; width: 100%; aspect-ratio: 1; border-radius: 12px; background: #fff; }
+  select { width: 100%; min-height: 40px; margin-top: 12px; padding: 0 8px; font: inherit; }
+  #url { margin-top: 12px; font-size: 14px; overflow-wrap: anywhere; }
+  #preview { display: block; width: 100%; height: auto; border-radius: 12px; background: #000; }
+  ol { margin: 16px 0 0; padding-left: 20px; }
+  .muted { color: var(--muted); }
+  #status { margin: 12px 0 0; }
+  #warn { margin-top: 16px; padding: 14px 16px; border-radius: 12px; background: light-dark(#fff0d6, #43320f); }
+  #warn p { margin: 0; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>iCam</h1>
+<main>
+  <section>
+    <h2>Отсканируйте телефоном</h2>
+    <img id="qr" src="/qr.svg" alt="QR-код со ссылкой для телефона">
+    <select id="address" aria-label="Сетевой адрес ПК" hidden></select>
+    <div id="url"><a></a></div>
+    <ol class="muted">
+      <li>Телефон и ПК должны быть в одной сети.</li>
+      <li>Браузер предупредит о сертификате: выберите «Дополнительно» и перейдите на сайт.</li>
+      <li>Нажмите «Включить камеру» и разрешите доступ.</li>
+    </ol>
+  </section>
+  <section>
+    <h2>Что видят программы</h2>
+    <img id="preview" width="1280" height="720" alt="Текущая картинка виртуальной камеры">
+    <p id="status" role="status">Загрузка…</p>
+    <div id="warn" hidden>
+      <p><strong>Виртуальная камера не найдена.</strong> Установите OBS Studio: вместе с ней ставится драйвер
+      OBS Virtual Camera. Запускать OBS не нужно, сервер подхватит камеру сам.</p>
+    </div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let urls = [];
+
+function pick(i) {
+  $("qr").src = `/qr.svg?i=${i}`;
+  const a = $("url").firstElementChild;
+  a.href = a.textContent = urls[i];
+}
+$("address").onchange = (e) => pick(Number(e.target.value));
+
+async function refresh() {
+  try {
+    const s = await (await fetch("/status")).json();
+    if (s.urls.join() !== urls.join()) {
+      urls = s.urls;
+      $("address").replaceChildren(...urls.map((u, i) => new Option(new URL(u).hostname, i)));
+      $("address").hidden = urls.length < 2;
+      pick(0);
+    }
+    const [w, h, fps] = s.output;
+    $("status").textContent = (s.live
+      ? `Телефон в эфире: ${s.source[0]}×${s.source[1]}.`
+      : "Жду телефон.") + (s.device ? ` Камера в программах: «${s.device}», ${w}×${h}, ${fps} к/с.` : "");
+    $("warn").hidden = !s.error;
+  } catch {
+    $("status").textContent = "Сервер не отвечает. Запустите его снова.";
+  }
+  setTimeout(refresh, 1500);
+}
+
+function frame() { $("preview").src = `/preview.jpg?t=${Date.now()}`; }
+$("preview").onload = () => setTimeout(frame, 80);
+$("preview").onerror = () => setTimeout(frame, 2000);
+
+refresh();
+frame();
+</script>
+</body>
+</html>
